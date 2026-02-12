@@ -1,9 +1,18 @@
-from fastapi import FastAPI, Request, UploadFile, File as UploadFileType, Depends
+from fastapi import FastAPI, Request, UploadFile, File, Form, Depends
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from sqlmodel import SQLModel, Field, create_engine, Session, select
 
 app = FastAPI()
+# Allow the frontend dev server to access the API
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 sqlite_file_name = "database.db"
 engine = create_engine(f"sqlite:///{sqlite_file_name}", echo=True, connect_args={"check_same_thread": False})
 
@@ -24,6 +33,12 @@ class PostItem(SQLModel, table=True):
     title: str
     content: str = None
     attachmentID: int | None = Field(default=None, foreign_key="attachmentitem.id")
+
+
+class PostCreate(SQLModel):
+    userID: int
+    title: str
+    content: str | None = None
 
 class MessageItem(SQLModel, table=True):
     id: int = Field(default=None, primary_key=True)
@@ -67,6 +82,15 @@ def read_user_messages(user_id: int):
         messages = session.exec(select(MessageItem).where((MessageItem.senderID == user_id) | (MessageItem.receiverID == user_id))).all()
         return {"user_id": user_id, "messages": messages}
 
+@app.get("/attachments/{attachment_id}")
+def read_attachment(attachment_id: int):
+    with Session(engine) as session:
+        attachment = session.exec(select(AttachmentItem).where(AttachmentItem.id == attachment_id)).first()
+        if attachment:
+            return {"attachment_id": attachment_id, "filename": attachment.filename, "filetype": attachment.filetype}
+        else:
+            return JSONResponse(status_code=404, content={"detail": f"Attachment with id {attachment_id} not found."})
+
 # Post requests
 @app.post("/users/")
 def create_user(user: UserItem):
@@ -78,30 +102,64 @@ def create_user(user: UserItem):
                 "user": user}
 
 @app.post("/posts/")
-def create_post(post: PostItem, attachment: UploadFile | None):
-    data = None
-    if attachment is not None:
-        data = attachment.read()
+async def create_post(request: Request):
+    content_type = request.headers.get("content-type", "")
 
-    with Session(engine) as session:
-        if attachment is not None:
+    if content_type.startswith("application/json"):
+        body = await request.json()
+        try:
+            userID = int(body.get("userID"))
+        except Exception:
+            return JSONResponse(status_code=422, content={"detail": "userID is required and must be an integer"})
+        title = body.get("title")
+        if not title:
+            return JSONResponse(status_code=422, content={"detail": "title is required"})
+        content = body.get("content")
+
+        with Session(engine) as session:
+            post = PostItem(userID=userID, title=title, content=content)
+            session.add(post)
+            session.commit()
+            session.refresh(post)
+            return {"success": True, "post": post}
+
+    elif content_type.startswith("multipart/form-data"):
+        form = await request.form()
+        userID_raw = form.get("userID")
+        try:
+            userID = int(userID_raw)
+        except Exception:
+            return JSONResponse(status_code=422, content={"detail": "userID form field is required and must be an integer"})
+        title = form.get("title")
+        if not title:
+            return JSONResponse(status_code=422, content={"detail": "title form field is required"})
+        content = form.get("content")
+        attachment = form.get("attachment")
+
+        db_file = None
+        if attachment is not None and getattr(attachment, "filename", None):
+            data = await attachment.read()
             db_file = AttachmentItem(
                 filename=attachment.filename,
                 filetype=attachment.content_type,
                 data=data,
             )
-            session.add(db_file)
+            with Session(engine) as session:
+                session.add(db_file)
+                session.commit()
+                session.refresh(db_file)
+
+        with Session(engine) as session:
+            post = PostItem(userID=userID, title=title, content=content)
+            if db_file is not None:
+                post.attachmentID = db_file.id
+            session.add(post)
             session.commit()
-            session.refresh(db_file)
-    
-    with Session(engine) as session:
-        if attachment is not None:
-            post.attachmentID = db_file.id
-        session.add(post)
-        session.commit()
-        session.refresh(post)
-        return {"success": True,
-                "post": post}
+            session.refresh(post)
+            return {"success": True, "post": post}
+
+    else:
+        return JSONResponse(status_code=415, content={"detail": "Unsupported Content-Type. Use application/json or multipart/form-data"})
 
 @app.post("/message/")
 def send_message(message: MessageItem):
@@ -113,8 +171,7 @@ def send_message(message: MessageItem):
                 "message": message}
 
 @app.post("/files")
-async def upload_file(
-    file: UploadFile = UploadFileType(...)):
+async def upload_file(file: UploadFile = File(...)):
     data = await file.read()
 
     db_file = AttachmentItem(
