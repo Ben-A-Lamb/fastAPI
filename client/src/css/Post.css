@@ -1,33 +1,112 @@
 .post{
-  border: 1px solid var(--primary);
-  padding: 12px;
-  border-radius: 8px;
+  padding: 16px;
+  border: 2px solid var(--primary);
+  border-radius: 12px;
   margin-top: 12px;
-  background: #fff;
+  display: flex;
+  gap: 16px;
+  background: transparent;
+  align-items: stretch;
+}
+
+.post-left{
+  flex: 0 0 140px;
+}
+
+.post-img{
+  width: 100%;
+  height: auto;
+  border-radius: 8px;
+  display: block;
+  object-fit: cover;
+}
+
+.post-left-inner{
+  padding: 10px;
+  border-radius: 6px;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.post-placeholder{
+  color: #666;
+  font-size: 0.9rem;
+}
+
+.post-divider{
+  align-self: stretch;
+  width: 6px;
+  background: var(--primary);
+  border-radius: 2px;
+}
+
+.post-right{
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.post-content{
+  border-radius: 8px;
+  padding: 18px;
+  background: transparent;
+}
+
+.post-header{
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.post-username{
+  color: var(--primary);
+  font-size: 0.95rem;
 }
 
 .post h2{
   margin: 0 0 6px 0;
   color: var(--primary);
+  font-size: 1.25rem;
+}
+
+.post-title-link{
+  color: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+.post-title-link:hover{
+  text-decoration: underline;
 }
 
 .post p{
   color: #444;
-  margin: 6px 0;
-}
-
-.post-attachment{
-  margin-top: 8px;
+  margin: 6px 0 0 0;
+  line-height: 1.4;
 }
 
 .post-filename{
   font-size: 12px;
   color: #666;
-  margin-bottom: 6px;
+  margin-top: 6px;
 }
 
-.post-img{
-  max-width: 100%;
-  border-radius: 8px;
-  display:block;
+@media (max-width: 640px) {
+  .post{
+    flex-direction: column;
+  }
+  .post-left{
+    flex: 0 0 auto;
+    width: 100%;
+  }
+  .post-img{
+    max-height: 240px;
+    width: 100%;
+  }
+  .post-header{
+    flex-direction: column;
+    align-items: stretch;
+  }
 }

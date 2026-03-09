@@ -2,6 +2,10 @@ import React, { useEffect, useState } from 'react'
 import Navbar from './Navbar'
 import Post from './Post'
 import Message from './Message'
+import CreatePost from './CreatePost'
+import CreateMessage from './CreateMessage'
+import CommentsList from './CommentsList'
+import AddComment from './AddComment'
 import '../css/App.css'
 
 const API_BASE = 'http://127.0.0.1:8000'
@@ -10,6 +14,7 @@ function PostView({ id }){
   const [post, setPost] = useState(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
+  const [commentsSignal, setCommentsSignal] = useState(0)
 
   useEffect(() =>{
     if (!id) return
@@ -35,7 +40,11 @@ function PostView({ id }){
   if (error) return <div style={{color:'crimson'}}>Error: {error}</div>
   if (!post) return <div>No post found.</div>
   return (
-    <Post post={post} />
+    <div>
+      <Post post={post} />
+      <CommentsList postID={id} refreshSignal={commentsSignal} />
+      <AddComment postID={id} onCreated={() => setCommentsSignal(s => s + 1)} />
+    </div>
   )
 }
 
@@ -65,6 +74,37 @@ function PostsList({ userID }){
   return (
     <div>
       <h2>User {userID} posts</h2>
+      <ul>
+        {items.map((p, idx) => (
+          <Post key={p.id ?? idx} post={p} />
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+function AllPosts(){
+  const [items, setItems] = useState(null)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState(null)
+
+  useEffect(()=>{
+    let mounted = true
+    setLoading(true)
+    fetch(`${API_BASE}/posts/`)
+      .then(r => r.json())
+      .then(data => { if (!mounted) return; setItems(data.posts ?? data); setLoading(false) })
+      .catch(err => { if (!mounted) return; setError(err.message); setLoading(false) })
+    return () => { mounted = false }
+  },[])
+
+  if (loading) return <div>Loading posts…</div>
+  if (error) return <div style={{color:'crimson'}}>Error: {error}</div>
+  if (!items || items.length === 0) return <div>No posts.</div>
+
+  return (
+    <div>
+      <h2>All posts</h2>
       <ul>
         {items.map((p, idx) => (
           <Post key={p.id ?? idx} post={p} />
@@ -118,6 +158,7 @@ export default function App() {
   // #post-<id>
   // #profile-<userID>
   // #messages
+  // #posts
   let postMatch = currentHash.match(/#post-(\d+)/)
   let profileMatch = currentHash.match(/#profile-(\d+)/)
   const postId = postMatch ? Number(postMatch[1]) : null
@@ -132,8 +173,14 @@ export default function App() {
         <PostsList userID={profileId} />
       ) : currentHash === '#messages' ? (
         <MessagesList userID={1} />
+      ) : currentHash === '#posts' ? (
+        <AllPosts />
+      ) : currentHash === '#new-post' ? (
+        <CreatePost />
+      ) : currentHash === '#new-message' ? (
+        <CreateMessage />
       ) : (
-        <p style={{color:'#666'}}>Click "Posts" in the navbar to view post #2 or choose Profile/Messages.</p>
+        <p style={{color:'#666'}}>Click "Posts" in the navbar to view all posts or choose Profile/Messages.</p>
       )}
     </div>
   )

@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from sqlmodel import SQLModel, Field, create_engine, Session, select
+from pathlib import Path
 
 app = FastAPI()
 
@@ -16,8 +17,11 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-sqlite_file_name = "server/db/database.db"
-engine = create_engine(f"sqlite:///{sqlite_file_name}", echo=True, connect_args={"check_same_thread": False})
+BASE_DIR = Path(__file__).resolve().parent.parent
+db_dir = BASE_DIR / "db"
+db_dir.mkdir(parents=True, exist_ok=True)
+sqlite_path = db_dir / "database.db"
+engine = create_engine(f"sqlite:///{sqlite_path.as_posix()}", echo=True, connect_args={"check_same_thread": False})
 
 @app.on_event("startup")
 def create_db_and_tables():
@@ -48,11 +52,26 @@ class MessageItem(SQLModel, table=True):
     receiverID: int = Field(default=None, foreign_key="useritem.id")
     content: str
 
+#HANDLE FILE UPLOAD
 class AttachmentItem(SQLModel, table=True):
     id: int = Field(default=None, primary_key=True)
     filename: str
     filetype: str
     data: bytes
+
+
+class CommentItem(SQLModel, table=True):
+    id: int = Field(default=None, primary_key=True)
+    postID: int = Field(default=None, foreign_key="postitem.id")
+    userID: int = Field(default=None, foreign_key="useritem.id")
+    content: str
+    parentCommentID: int | None = Field(default=None, foreign_key="commentitem.id")
+
+
+class PostLike(SQLModel, table=True):
+    id: int = Field(default=None, primary_key=True)
+    postID: int = Field(default=None, foreign_key="postitem.id")
+    userID: int = Field(default=None, foreign_key="useritem.id")
 
 # Get requests
 
@@ -80,6 +99,21 @@ def read_user_posts(user_id: int):
             out.append(item)
         return {"user_id": user_id, "posts": out}
 
+@app.get("/posts/")
+def read_posts():
+    print("Fetching all posts")
+    with Session(engine) as session:
+        posts = session.exec(select(PostItem)).all()
+        out = []
+        for p in posts:
+            item = {"id": p.id, "userID": p.userID, "title": p.title, "content": p.content}
+            if p.attachmentID:
+                att = session.exec(select(AttachmentItem).where(AttachmentItem.id == p.attachmentID)).first()
+                if att:
+                    item["attachment"] = {"id": att.id, "filename": att.filename, "filetype": att.filetype}
+            out.append(item)
+        return {"posts": out}
+
 @app.get("/posts/{post_id}")
 def read_post(post_id: int):
     with Session(engine) as session:
@@ -94,6 +128,60 @@ def read_post(post_id: int):
                 result["attachment"] = {"id": att.id, "filename": att.filename, "filetype": att.filetype}
 
         return {"post_id": post_id, "post": result}
+
+
+@app.get("/posts/{post_id}/comments")
+def read_post_comments(post_id: int):
+    with Session(engine) as session:
+        comments = session.exec(select(CommentItem).where(CommentItem.postID == post_id)).all()
+        out = []
+        for c in comments:
+            out.append({"id": c.id, "postID": c.postID, "userID": c.userID, "content": c.content, "parentCommentID": c.parentCommentID})
+        return {"post_id": post_id, "comments": out}
+
+
+@app.post("/posts/{post_id}/comments")
+def create_comment(post_id: int, comment: dict):
+    # Expecting JSON with userID and content. Optional parentCommentID for replies.
+    user_id = comment.get("userID")
+    content = comment.get("content")
+    parent_id = comment.get("parentCommentID")
+    if user_id is None or content is None:
+        return JSONResponse(status_code=422, content={"detail": "userID and content are required"})
+    with Session(engine) as session:
+        c = CommentItem(postID=post_id, userID=int(user_id), content=content, parentCommentID=(int(parent_id) if parent_id is not None else None))
+        session.add(c)
+        session.commit()
+        session.refresh(c)
+        return {"success": True, "comment": {"id": c.id, "postID": c.postID, "userID": c.userID, "content": c.content, "parentCommentID": c.parentCommentID}}
+
+
+@app.get("/posts/{post_id}/likes")
+def get_post_likes(post_id: int):
+    with Session(engine) as session:
+        likes = session.exec(select(PostLike).where(PostLike.postID == post_id)).all()
+        users = [l.userID for l in likes]
+        return {"post_id": post_id, "count": len(likes), "users": users}
+
+
+@app.post("/posts/{post_id}/likes")
+def toggle_post_like(post_id: int, body: dict):
+    user_id = body.get("userID")
+    if user_id is None:
+        return JSONResponse(status_code=422, content={"detail": "userID is required"})
+    with Session(engine) as session:
+        existing = session.exec(select(PostLike).where((PostLike.postID == post_id) & (PostLike.userID == int(user_id)))).first()
+        if existing:
+            session.delete(existing)
+            session.commit()
+            liked = False
+        else:
+            new = PostLike(postID=post_id, userID=int(user_id))
+            session.add(new)
+            session.commit()
+            liked = True
+        count = len(session.exec(select(PostLike).where(PostLike.postID == post_id)).all())
+        return {"post_id": post_id, "count": count, "liked": liked}
 
 @app.get("/users/{user_id}/messages")
 def read_user_messages(user_id: int):
@@ -167,6 +255,7 @@ async def create_post(request: Request):
         content = form.get("content")
         attachment = form.get("attachment")
 
+        # HANDLE FILE UPLOAD
         db_file = None
         if attachment is not None and getattr(attachment, "filename", None):
             data = await attachment.read()
